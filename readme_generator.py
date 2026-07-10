@@ -4,13 +4,21 @@ README Generator — Bir proje klasörünü analiz edip otomatik README.md üret
 
 Yazar: Servet Kalaycı | E-posta: servetkalaycii@gmail.com | Web: https://servetkalayci.com | Lisans: MIT
 
-Yalnızca Python standart kütüphanesini kullanır. Verilen klasördeki dosya
-uzantılarından programlama dil(ler)ini tespit eder, paket/manifest dosyalarını
-tanıyıp proje adı/açıklama/bağımlılık çıkarır, klasör yapısından ASCII dosya
-ağacı üretir ve tespit edilen yığına göre kurulum komutları önerir.
+Heuristic mod yalnızca Python standart kütüphanesini kullanır. Verilen
+klasördeki dosya uzantılarından programlama dil(ler)ini tespit eder,
+paket/manifest dosyalarını tanıyıp proje adı/açıklama/bağımlılık çıkarır,
+klasör yapısından ASCII dosya ağacı üretir ve tespit edilen yığına göre
+kurulum komutları önerir.
+
+İki üretim modu vardır:
+  * Heuristic (varsayılan): çevrimdışı, bağımlılıksız, şablon tabanlı.
+  * AI (--ai): analiz sonucunu ve gerçek kaynak parçalarını Claude'a gönderip
+    insan kalitesinde, bağlama duyarlı bir README üretir (anthropic + API key).
 
 Kullanım:
     python readme_generator.py <klasör> [-o README.md] [--stdout]
+    python readme_generator.py <klasör> --ai            # Claude ile üret
+    python readme_generator.py <klasör> --ai --lang en  # İngilizce
 """
 
 from __future__ import annotations
@@ -544,6 +552,27 @@ def build_parser() -> argparse.ArgumentParser:
         action="store_true",
         help="Üretilen README'yi dosyaya yazmak yerine ekrana bas",
     )
+    parser.add_argument(
+        "--ai",
+        action="store_true",
+        help="Claude API ile insan kalitesinde README üret (anthropic + ANTHROPIC_API_KEY gerekir)",
+    )
+    parser.add_argument(
+        "--model",
+        default="claude-sonnet-5",
+        help="AI modunda kullanılacak Claude modeli (varsayılan: claude-sonnet-5)",
+    )
+    parser.add_argument(
+        "--lang",
+        choices=("tr", "en"),
+        default="tr",
+        help="AI modunda üretim dili: tr veya en (varsayılan: tr)",
+    )
+    parser.add_argument(
+        "--api-key",
+        default=None,
+        help="Anthropic API anahtarı (verilmezse ANTHROPIC_API_KEY ortam değişkeni kullanılır)",
+    )
     return parser
 
 
@@ -577,10 +606,35 @@ def main(argv: list[str] | None = None) -> int:
 
     try:
         info = analyze_project(folder)
-        readme = render_readme(info)
     except OSError as error:
         print(f"Hata: klasör analiz edilemedi: {error}", file=sys.stderr)
         return 1
+
+    # Üretim modu: --ai verilirse Claude ile, aksi halde (veya AI hatasında)
+    # çevrimdışı heuristic üretime geri dönülür.
+    mode = "heuristic"
+    if args.ai:
+        try:
+            from ai_generator import generate_with_claude, AIGenerationError
+
+            try:
+                readme = generate_with_claude(
+                    info,
+                    folder,
+                    model=args.model,
+                    lang=args.lang,
+                    api_key=args.api_key,
+                )
+                mode = f"Claude ({args.model})"
+            except AIGenerationError as ai_error:
+                print(f"⚠ AI modu kullanılamadı: {ai_error}", file=sys.stderr)
+                print("  Heuristic moda geri dönülüyor.", file=sys.stderr)
+                readme = render_readme(info)
+        except ImportError:
+            print("⚠ ai_generator modülü içe aktarılamadı; heuristic mod.", file=sys.stderr)
+            readme = render_readme(info)
+    else:
+        readme = render_readme(info)
 
     if args.stdout:
         print(readme)
@@ -597,6 +651,7 @@ def main(argv: list[str] | None = None) -> int:
 
     language_summary = ", ".join(lang for lang, _ in info.languages[:3]) or "belirlenemedi"
     print(f"✔ README oluşturuldu: {output_path}")
+    print(f"  Mod: {mode}")
     print(f"  Proje: {info.name}")
     print(f"  Diller: {language_summary}")
     if info.manifests:

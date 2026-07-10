@@ -1,0 +1,5 @@
+# README Generator — bağımlılıklar
+#
+# Heuristic mod (varsayılan) hiçbir bağımlılık GEREKTİRMEZ — yalnızca Python stdlib.
+# AI modu (--ai) için Anthropic Claude SDK gereklidir:
+anthropic>=0.40.0
